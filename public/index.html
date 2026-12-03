@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web Terminal Sandbox · Rust</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#14100e">
+<meta name="description" content="A safe, simulated terminal that runs entirely in your browser.">
+<style>
+  :root { --bg:#14100e; --panel:#1b1613; --bar:#221b17; --fg:#e8ddd5; --accent:#ff8a3d; --rust:#b7410e;
+    --dim:#8c7d73; --line:#3a2d26; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; color:var(--fg);
+    background:radial-gradient(1100px 600px at 50% -10%, #3a1a0b 0%, var(--bg) 60%) fixed;
+    font:15px/1.55 "JetBrains Mono","Fira Code",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  body { display:flex; align-items:center; justify-content:center; padding:24px; }
+  .window { width:min(980px,100%); height:min(680px,100%); display:flex; flex-direction:column;
+    background:var(--panel); border:1px solid var(--line); border-radius:12px; overflow:hidden;
+    box-shadow:0 0 0 1px #000, 0 30px 80px rgba(0,0,0,.6), 0 0 70px rgba(247,76,0,.10); }
+  .titlebar { display:flex; align-items:center; gap:8px; padding:10px 14px; background:var(--bar);
+    border-bottom:1px solid var(--line); user-select:none; }
+  .titlebar i { width:12px; height:12px; border-radius:50%; display:block; }
+  .titlebar i:nth-child(1){background:#ff5f57} .titlebar i:nth-child(2){background:#febc2e} .titlebar i:nth-child(3){background:#28c840}
+  .titlebar .title { flex:1; text-align:center; color:var(--dim); font-size:13px; margin-right:44px;
+    display:flex; align-items:center; justify-content:center; gap:8px; }
+  .titlebar .title img { width:16px; height:16px; }
+  .badge { font-size:11px; color:var(--accent); border:1px solid var(--rust); border-radius:999px; padding:0 8px; }
+  #term { flex:1; overflow-y:auto; padding:16px 18px 150px; scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+  pre { margin:0; white-space:pre-wrap; word-break:break-word; font:inherit; }
+  .prompt { color:var(--accent); }
+  .dim { color:var(--dim); }
+  .line { display:flex; }
+  .line .prompt { white-space:pre; }
+  .omz-arrow { color:#50fa7b; } .omz-dir { color:#8be9fd; } .omz-git { color:#6272ff; }
+  .omz-branch { color:#ff5555; } .omz-x { color:#f1fa8c; }
+  .fetch { display:flex; gap:28px; align-items:center; margin:10px 0 14px; flex-wrap:wrap; }
+  .fetch img { width:150px; height:150px; filter:drop-shadow(0 0 18px rgba(247,76,0,.35)); }
+  .fetch pre { line-height:1.6; }
+  .ff-user { color:var(--accent); font-weight:700; } .ff-key { color:var(--accent); font-weight:700; }
+  .ff-val { color:var(--fg); } .ff-dim { color:var(--dim); }
+  #banner { position:fixed; left:0; right:0; bottom:0; z-index:10; background:#0c0907;
+    border-top:1px solid var(--line); padding:12px 16px; box-shadow:0 -6px 20px rgba(0,0,0,.5); }
+  #banner[hidden] { display:none; }
+  #banner .ps { white-space:pre-wrap; word-break:break-word; }
+  #banner p { margin:6px 0 10px; color:var(--fg); max-width:80ch; }
+  #banner .actions { display:flex; flex-wrap:wrap; gap:10px; }
+  #banner button { font:inherit; cursor:pointer; background:transparent; color:var(--fg);
+    border:1px solid var(--line); border-radius:4px; padding:4px 12px; }
+  #banner button:hover, #banner button:focus-visible { border-color:var(--accent); color:var(--accent); outline:0; }
+  #banner button.primary { border-color:var(--accent); color:var(--accent); }
+  #input { flex:1; background:transparent; border:0; outline:0; color:var(--fg);
+    font:inherit; caret-color:var(--accent); margin-left:.6ch; min-width:0; }
+  @media (max-width:640px){ body{padding:0} .window{height:100%;border-radius:0;border:0} .titlebar .title{margin-right:0} .badge{display:none} }
+</style>
+</head>
+<body>
+<main class="window">
+<div class="titlebar"><i></i><i></i><i></i>
+  <div class="title"><img src="logo.svg" alt="">guest@sandbox: ~ <span class="badge">built with Rust 🦀</span></div></div>
+<div id="term" aria-live="polite">
+  <div id="out"></div>
+  <label class="line"><span class="prompt" id="ps1"></span>
+    <input id="input" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-label="command">
+  </label>
+</div>
+</main>
+<div id="banner" role="region" aria-label="Cookie consent" hidden>
+  <div class="ps"><span class="omz-arrow">➜</span>  <span class="omz-dir">cookies</span> <span class="omz-git">git:(</span><span class="omz-branch">analytics</span><span class="omz-git">)</span> <span class="omz-x">✗</span> allow analytics cookies?</div>
+  <p>This site uses Google Analytics cookies to count visits and which commands are run
+  (command names only, never anything you type after them). Nothing loads from Google
+  unless you accept. You can change this any time with <code>analytics on|off</code>.</p>
+  <div class="actions">
+    <button id="accept" class="primary" type="button">accept</button>
+    <button id="decline" type="button">decline</button>
+  </div>
+</div>
+<script type="module">
+import { createSandbox } from "./sandbox.js";
+import { trackCommand, getConsent, setConsent } from "./analytics.js";
+
+const sb = createSandbox();
+const out = document.getElementById("out");
+const input = document.getElementById("input");
+const term = document.getElementById("term");
+const ps1 = document.getElementById("ps1");
+const history = []; let hpos = 0;
+
+const refreshPrompt = () => { ps1.textContent = sb.prompt(); };
+function print(text, cls) {
+  const p = document.createElement("pre");
+  if (cls) p.className = cls;
+  p.textContent = text;   // textContent: output is never interpreted as HTML
+  out.appendChild(p);
+  term.scrollTop = term.scrollHeight;
+}
+
+function printRich({ logo, lines }) {
+  const wrap = document.createElement("div"); wrap.className = "fetch";
+  const img = document.createElement("img"); img.src = logo; img.alt = "Rust gear logo"; wrap.appendChild(img);
+  const pre = document.createElement("pre");
+  lines.forEach((segs, i) => {
+    segs.forEach(([text, cls]) => {
+      const sp = document.createElement("span"); sp.textContent = text;   // never innerHTML
+      if (cls.startsWith("#")) sp.style.color = cls; else sp.className = cls;
+      pre.appendChild(sp);
+    });
+    if (i < lines.length - 1) pre.appendChild(document.createTextNode("\n"));
+  });
+  wrap.appendChild(pre); out.appendChild(wrap); term.scrollTop = term.scrollHeight;
+}
+
+print("Welcome to the Web Terminal Sandbox. Everything here is simulated and runs in your browser.\nType 'help' to get started, or 'fastfetch'.", "dim");
+printRich(sb.run("fastfetch").rich);
+refreshPrompt();
+
+const NOTICE =
+  "Privacy: this site can use Google Analytics (cookies) to count visits and which\n" +
+  "commands are run (command names only, never what you type after them).\n" +
+  "  analytics on      allow\n" +
+  "  analytics off     decline\n" +
+  "Nothing is loaded from Google until you choose 'on'. Change your mind any time.";
+const banner = document.getElementById("banner");
+if (getConsent() === null) { print(NOTICE, "dim"); banner.hidden = false; }
+
+async function choose(granted) {
+  await setConsent(granted);
+  banner.hidden = true;
+  input.focus();
+  return granted ? "Analytics enabled. Thank you!" : "Analytics disabled. Reload the page to fully clear it.";
+}
+document.getElementById("accept").addEventListener("click", async () => print(await choose(true), "dim"));
+document.getElementById("decline").addEventListener("click", async () => print(await choose(false), "dim"));
+
+async function analyticsCommand(arg) {
+  if (arg === "on") return choose(true);
+  if (arg === "off") return choose(false);
+  const s = getConsent();
+  return "Analytics: " + (s === "granted" ? "on" : s === "denied" ? "off" : "not chosen yet") +
+    "\nUse 'analytics on' or 'analytics off'.";
+}
+
+input.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowUp" && history.length) {
+    hpos = Math.max(0, hpos - 1); input.value = history[hpos]; e.preventDefault();
+  } else if (e.key === "ArrowDown") {
+    hpos = Math.min(history.length, hpos + 1); input.value = history[hpos] || ""; e.preventDefault();
+  } else if (e.key === "l" && e.ctrlKey) {
+    out.innerHTML = ""; e.preventDefault();
+  } else if (e.key === "Tab") {
+    e.preventDefault();
+    const words = input.value.split(" ");
+    const matches = sb.complete(words[words.length - 1]);
+    if (matches.length === 1) { words[words.length - 1] = matches[0]; input.value = words.join(" "); }
+    else if (matches.length > 1) print(matches.join("  "), "dim");
+  } else if (e.key === "Enter") {
+    const value = input.value; input.value = "";
+    print(sb.prompt() + " " + value, "prompt");
+    if (value.trim()) history.push(value);
+    hpos = history.length;
+    const words = value.trim().split(/\s+/);
+    if (words[0] === "analytics") {
+      analyticsCommand(words[1]).then((t) => print(t));
+      return;
+    }
+    if (value.trim()) trackCommand(value);
+    const r = sb.run(value, history);
+    if (r.clear) out.innerHTML = ""; else if (r.rich) printRich(r.rich); else if (r.output) print(r.output);
+    refreshPrompt();
+  }
+});
+document.addEventListener("click", (e) => {
+  if (e.target.closest("#banner")) return;   // don't steal focus from the banner buttons
+  if (!getSelection().toString()) input.focus();
+});
+</script>
+</body>
+</html>

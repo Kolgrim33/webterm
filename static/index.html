@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web Terminal</title>
+<style>
+  :root { --bg:#0d1117; --fg:#c9d1d9; --accent:#3fb950; --dim:#8b949e; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font:15px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  #term { box-sizing:border-box; height:100%; overflow-y:auto; padding:16px; }
+  pre { margin:0; white-space:pre-wrap; word-break:break-word; font:inherit; }
+  .prompt { color:var(--accent); }
+  .dim { color:var(--dim); }
+  .line { display:flex; }
+  #input { flex:1; background:transparent; border:0; outline:0; color:var(--fg);
+    font:inherit; caret-color:var(--accent); margin-left:.6ch; min-width:0; }
+</style>
+</head>
+<body>
+<div id="term" aria-live="polite">
+  <div id="out"></div>
+  <label class="line"><span class="prompt">guest@web:~$</span>
+    <input id="input" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus aria-label="command">
+  </label>
+</div>
+<script>
+const out = document.getElementById('out');
+const input = document.getElementById('input');
+const term = document.getElementById('term');
+const history = []; let hpos = 0;
+
+function print(text, cls) {
+  const p = document.createElement('pre');
+  if (cls) p.className = cls;
+  p.textContent = text;           // textContent: never interpret output as HTML
+  out.appendChild(p);
+  term.scrollTop = term.scrollHeight;
+}
+
+print("Welcome to the web terminal. Type 'help' to get started.", 'dim');
+
+input.addEventListener('keydown', async (e) => {
+  if (e.key === 'ArrowUp' && history.length) {
+    hpos = Math.max(0, hpos - 1); input.value = history[hpos]; e.preventDefault();
+  } else if (e.key === 'ArrowDown') {
+    hpos = Math.min(history.length, hpos + 1); input.value = history[hpos] || ''; e.preventDefault();
+  } else if (e.key === 'l' && e.ctrlKey) {
+    out.innerHTML = ''; e.preventDefault();
+  } else if (e.key === 'Enter') {
+    const value = input.value; input.value = '';
+    if (value.trim()) { history.push(value); }
+    hpos = history.length;
+    print('guest@web:~$ ' + value, 'prompt');
+    if (!value.trim()) return;
+    input.disabled = true;
+    try {
+      const r = await fetch('/api/cmd', { method:'POST',
+        headers:{'Content-Type':'application/json'}, body: JSON.stringify({input:value}) });
+      const j = await r.json();
+      if (j.clear) out.innerHTML = ''; else if (j.output) print(j.output);
+    } catch { print('error: could not reach server', 'dim'); }
+    input.disabled = false; input.focus();
+  }
+});
+document.addEventListener('click', () => { if (!getSelection().toString()) input.focus(); });
+</script>
+</body>
+</html>
