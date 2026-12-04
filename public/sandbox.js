@@ -66,6 +66,8 @@ export function createSandbox() {
         "  tree           show file tree    whoami        current user",
         "  env            environment       fastfetch     logo and info",
         "  history        past commands     clear         clear screen",
+        "  pacman -S PKG  install a package (try cowsay, fortune-mod, sl, htop)",
+        "                 also: -Syu -Ss -Si -Q -R, and sudo works",
         "  analytics on|off   allow or decline anonymous usage analytics",
       ].join("\n"),
     pwd: () => abs(cwd),
@@ -169,18 +171,126 @@ export function createSandbox() {
         row("Terminal", "web-term"),
         row("Language", "Rust (axum) + JS"),
         row("Source", "github.com/Kolgrim33/webterm"),
-        row("Packages", "0 (it's a sandbox)"),
+        row("Packages", `${installed.size} (pacman)`),
         [],
         palette.map((c) => ["███", c]),
       ];
       return { rich: { logo: "logo.svg", lines } };
     },
   };
+
+  // ---- Simulated pacman: "installing" a package unlocks a command. Nothing is downloaded. ----
+  const bar = (n = 22) => "[" + "#".repeat(n) + "] 100%";
+  const wrapText = (t, w = 38) => {
+    const out = []; let cur = "";
+    for (const word of t.split(/\s+/).filter(Boolean)) {
+      if ((cur + " " + word).trim().length > w) { out.push(cur); cur = word; } else cur = (cur + " " + word).trim();
+    }
+    if (cur) out.push(cur);
+    return out.length ? out : [""];
+  };
+  const FORTUNES = [
+    "A borrow checked is a bug avoided.",
+    "There is no place like 127.0.0.1.",
+    "rm -rf is forever. Fortunately, this sandbox is not.",
+    "The best code is the code you never had to write.",
+    "Premature optimization is the root of all evil. -- Knuth",
+    "It works on my machine. -- every developer, ever",
+  ];
+  const PKGS = {
+    base: { ver: "3-2", size: 0.01, desc: "Minimal package set to define a basic Arch Linux installation", core: true },
+    websh: { ver: "0.1-1", size: 0.05, desc: "The sandbox shell you are typing into", core: true },
+    fastfetch: { ver: "2.40.4-1", size: 1.2, desc: "Like neofetch, but much faster because written mostly in C" },
+    tree: { ver: "2.2.1-1", size: 0.06, desc: "A directory listing program" },
+    cowsay: { ver: "3.8.4-1", size: 0.06, desc: "Configurable talking cow", cmd: (a) => {
+      const lines = wrapText(a.join(" ") || "Moo!");
+      const w = Math.max(...lines.map((l) => l.length));
+      const box = lines.length === 1 ? [`< ${lines[0].padEnd(w)} >`]
+        : lines.map((l, i) => (i === 0 ? "/" : i === lines.length - 1 ? "\\" : "|") + " " + l.padEnd(w) + " " + (i === 0 ? "\\" : i === lines.length - 1 ? "/" : "|"));
+      return [" " + "_".repeat(w + 2), ...box, " " + "-".repeat(w + 2),
+        "        \\   ^__^", "         \\  (oo)\\_______", "            (__)\\       )\\/\\",
+        "                ||----w |", "                ||     ||"].join("\n");
+    } },
+    "fortune-mod": { ver: "3.24.0-1", size: 1.8, desc: "The Fortune Cookie Program from BSD games", cmd: () => FORTUNES[Math.floor(Math.random() * FORTUNES.length)], bin: "fortune" },
+    sl: { ver: "5.05-1", size: 0.03, desc: "Steam locomotive: punishment for mistyping ls", cmd: () => [
+      "      ====        ________                ___________",
+      "  _D _|  |_______/        \\__I_I_____===__|_________|",
+      "   |(_)---  |   H\\________/ |   |        =|___ ___|",
+      "   /     |  |   H  |  |     |   |         ||_| |_||",
+      "  |      |  |   H  |__--------------------| [___] |",
+      "  | ________|___H__/__|_____/[][]~\\_______|       |",
+      "  |/ |   |-----------I_____I [][] []  D   |=======|__",
+    ].join("\n") },
+    htop: { ver: "3.4.1-1", size: 0.4, desc: "Interactive process viewer", cmd: () => [
+      "  PID USER      PRI  NI  VIRT   RES  CPU% MEM%  COMMAND",
+      "    1 root       20   0  12.4M  3.1M  0.0  0.1  /sbin/init",
+      "   42 guest      20   0  88.0M 41.2M  1.3  1.0  websh",
+      "   77 guest      20   0  30.1M 12.5M  0.4  0.3  rustc --edition 2024",
+      "  101 guest      20   0   4.2M  1.0M  0.0  0.0  htop",
+      "(simulated: these processes are not real)",
+    ].join("\n") },
+  };
+  const installed = new Set(["base", "websh", "fastfetch", "tree"]);
+  const pkgOf = (cmd) => Object.keys(PKGS).find((k) => (PKGS[k].bin ?? k) === cmd && PKGS[k].cmd);
+
+  function pacman(args) {
+    const flags = args.filter((a) => a.startsWith("-")).join("").replace(/-/g, "");
+    const targets = args.filter((a) => !a.startsWith("-"));
+    const label = (n) => `${n}-${PKGS[n].ver}`;
+    const mib = (n) => n.toFixed(2).padStart(6) + " MiB";
+    if (flags.includes("Q")) return [...installed].sort().map((n) => `${n} ${PKGS[n].ver}`).join("\n");
+    if (flags.includes("Ss") || (flags.includes("S") && flags.includes("s") && !flags.includes("y") )) {
+      const q = (targets[0] ?? "").toLowerCase();
+      const hits = Object.keys(PKGS).filter((n) => n.includes(q) || PKGS[n].desc.toLowerCase().includes(q));
+      if (!hits.length) return "";
+      return hits.map((n) => `extra/${n} ${PKGS[n].ver}${installed.has(n) ? " [installed]" : ""}\n    ${PKGS[n].desc}`).join("\n");
+    }
+    if (flags.includes("Si") || flags.includes("i")) {
+      const n = targets[0];
+      if (!n || !PKGS[n]) return `error: package '${n ?? ""}' was not found`;
+      return [`Repository      : extra`, `Name            : ${n}`, `Version         : ${PKGS[n].ver}`,
+        `Description     : ${PKGS[n].desc}`, `Installed Size  : ${PKGS[n].size.toFixed(2)} MiB`].join("\n");
+    }
+    if (flags.includes("R")) {
+      if (!targets.length) return "error: no targets specified (use -h for help)";
+      const bad = targets.find((t) => !installed.has(t));
+      if (bad) return `error: target not found: ${bad}`;
+      const core = targets.find((t) => PKGS[t].core);
+      if (core) return `error: failed to prepare transaction (could not satisfy dependencies)\n:: removing ${core} breaks dependency 'websh'`;
+      targets.forEach((t) => installed.delete(t));
+      return ["checking dependencies...", "", `Packages (${targets.length}) ${targets.map(label).join("  ")}`, "",
+        ...targets.map((t, i) => `(${i + 1}/${targets.length}) removing ${t.padEnd(24)} ${bar()}`)].join("\n");
+    }
+    if (flags.includes("S")) {
+      const sync = flags.includes("y") ? [":: Synchronizing package databases...", " core is up to date", " extra is up to date"] : [];
+      if (flags.includes("u") && !targets.length)
+        return [...sync, ":: Starting full system upgrade...", " there is nothing to do"].join("\n");
+      if (!targets.length) return sync.length ? sync.join("\n") : "error: no targets specified (use -h for help)";
+      const missing = targets.find((t) => !PKGS[t]);
+      if (missing) return `error: target not found: ${missing}`;
+      const total = targets.reduce((s, t) => s + PKGS[t].size, 0);
+      const lines = [...sync, "resolving dependencies...", "looking for conflicting packages...", "",
+        `Packages (${targets.length}) ${targets.map(label).join("  ")}`, "",
+        `Total Download Size:   ${total.toFixed(2)} MiB`, `Total Installed Size:  ${(total * 2.5).toFixed(2)} MiB`, "",
+        ":: Proceed with installation? [Y/n] y", ":: Retrieving packages..."];
+      targets.forEach((t) => lines.push(` ${label(t)}-x86_64`.padEnd(36) + `${mib(PKGS[t].size)}  ${bar()}`));
+      lines.push(`(${targets.length}/${targets.length}) checking keys in keyring`.padEnd(46) + bar(),
+        `(${targets.length}/${targets.length}) checking package integrity`.padEnd(46) + bar());
+      targets.forEach((t, i) => {
+        lines.push(`(${i + 1}/${targets.length}) ${installed.has(t) ? "reinstalling" : "installing"} ${t}`.padEnd(46) + bar());
+        installed.add(t);
+      });
+      lines.push(":: Running post-transaction hooks...", "(1/1) Arming ConditionNeedsUpdate...");
+      return lines.join("\n");
+    }
+    return "usage:  pacman <operation> [...]\noperations:\n    pacman -S  <pkg>   install\n    pacman -Syu        upgrade system\n    pacman -Ss <text>  search\n    pacman -Si <pkg>   info\n    pacman -Q          list installed\n    pacman -R  <pkg>   remove";
+  }
+  commands.pacman = pacman;
   commands.neofetch = commands.fastfetch;
 
   // Returns { output, clear }. `history` is supplied by the UI.
   function run(line, history = []) {
-    line = line.slice(0, 300).trim();
+    line = line.slice(0, 300).trim().replace(/^sudo\s+/, "");
     if (!line) return { output: "", clear: false };
 
     // Minimal `echo text > file` support.
@@ -197,6 +307,12 @@ export function createSandbox() {
     if (cmd === "clear") return { output: "", clear: true };
     if (cmd === "history") return { output: history.map((h, i) => `${String(i + 1).padStart(3)}  ${h}`).join("\n"), clear: false };
     if (cmd === "echo") return { output: args.join(" "), clear: false };
+    const pk = pkgOf(cmd);
+    if (pk) return installed.has(pk)
+      ? { output: PKGS[pk].cmd(args), clear: false }
+      : { output: `websh: ${cmd}: command not found. Install it with: pacman -S ${pk}`, clear: false };
+    const gate = { fastfetch: "fastfetch", neofetch: "fastfetch", tree: "tree" }[cmd];
+    if (gate && !installed.has(gate)) return { output: `websh: ${cmd}: command not found. Install it with: pacman -S ${gate}`, clear: false };
     if (Object.hasOwn(commands, cmd)) {
       const r = commands[cmd](args);
       return typeof r === "object" ? { output: "", rich: r.rich, clear: false } : { output: r, clear: false };
@@ -209,7 +325,8 @@ export function createSandbox() {
     return `guest@sandbox:${p === "/home/guest" ? "~" : p.replace(/^\/home\/guest/, "~")}$`;
   };
   const complete = (partial) => {
-    const names = Object.keys(commands).concat(["clear", "history", "echo"]);
+    const names = Object.keys(commands).concat(["clear", "history", "echo", "sudo"],
+      Object.keys(PKGS).filter((k) => installed.has(k) && PKGS[k].cmd).map((k) => PKGS[k].bin ?? k));
     const dirNode = lookup(cwd);
     const files = dirNode ? Object.keys(dirNode.children) : [];
     return names.concat(files).filter((n) => n.startsWith(partial));
