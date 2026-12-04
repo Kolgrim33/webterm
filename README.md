@@ -70,3 +70,7 @@ firebase deploy --only hosting --project webterm-31793
 ## Privacy
 
 Analytics is off until you accept the banner or run `analytics on`. When on, it records command names only, never anything typed after them. Nothing is loaded from Google before you agree, and `analytics off` turns it back off.
+
+## License
+
+[MIT](LICENSE)
